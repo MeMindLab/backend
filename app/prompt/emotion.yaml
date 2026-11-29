@@ -13,7 +13,7 @@ template: |
       "comfortable":<0-6>,
       "annoyed":<0-6>,
       "lethargic":<0-6>,
-      "Sadness":<0-6>,
+      "sadness":<0-6>,
       "reasoning": <reasoning-behind-those-numbers-in-Korean>
   
   Here is an example of an interaction:

@@ -232,7 +232,8 @@ class ReportRepository:
             .join(Conversation)  # Conversation 테이블 조인
             .filter(
                 Report.created_at >= start_of_week,
-                Report.created_at <= end_of_week,
+                # date는 자정으로 비교되므로 target_date 당일 리포트까지 포함하려면 다음 날 자정 미만으로 비교
+                Report.created_at < end_of_week + timedelta(days=1),
                 Conversation.user_id == user_id,  # 사용자 ID 필터링
             )
             .order_by(Report.created_at)

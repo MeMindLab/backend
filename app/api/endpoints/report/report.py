@@ -114,12 +114,14 @@ async def monthly_reports_handler(
 
 @report_module.get("/weekly-scores")
 async def weekly_scores_handler(
-    target_date: date = Query(
-        datetime.utcnow().date(), description="Date in YYYY-MM-DD format"
+    target_date: Optional[date] = Query(
+        None, description="Date in YYYY-MM-DD format (default: today)"
     ),
     report_service: ReportService = Depends(),
     auth: UUID = Depends(get_current_user),
 ):
+    # 기본값을 Query()에 두면 서버 시작 시점 날짜로 고정되므로 요청마다 계산
+    target_date = target_date or datetime.utcnow().date()
     results = await report_service.get_weekly_scores(target_date, auth)
     return WeeklyScoresResponse(results=results)
 

@@ -139,6 +139,11 @@ class ReportService:
                 status_code=400, detail="Report already exists for this conversation"
             )
 
+        # LLM 호출 및 리포트 저장 전에 레몬 잔여량을 먼저 확인
+        lemon = await self.lemon_service.get_lemon_by_user_id(user_id)
+        if lemon.lemon_count <= 0:
+            raise HTTPException(status_code=400, detail="Insufficient lemons")
+
         keywords_result = await self.keyword_extractor.get_keywords(conversation_id)
         keywords = keywords_result["keywords"]
 

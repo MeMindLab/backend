@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 from PIL import Image
 from fastapi import Depends
 from typing import BinaryIO
-from supabase_py_async import AsyncClient
+from supabase._async.client import AsyncClient
 from multiprocessing import get_logger
 
 from app.core.config import get_config, ConfigTemplate

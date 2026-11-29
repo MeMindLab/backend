@@ -91,11 +91,24 @@ poetry shell
 - ![docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
 - ![docker-compose](https://img.shields.io/badge/Docker_Compose-000000?logo=docsdotrs&logoColor=white)
 
+### Step 0. 환경변수 설정
+
+`.env.example`을 복사해 `.env`를 만들고 값을 채웁니다. `.env`가 없으면 서버가 시작되지 않습니다.
+
+```bash
+cp .env.example .env
+```
+
+- DB는 기본값 그대로 두면 docker-compose의 로컬 Postgres(`memind-postgres`)에 연결됩니다.
+- 리포트·그림일기 기능은 `app/prompt/keyword.yaml`, `app/prompt/image.yaml` 프롬프트 파일이 필요합니다. 이 파일들은 git에 포함되어 있지 않으므로 별도로 받아 `app/prompt/`에 넣어 주세요.
+
 ### Step 1. 서버 실행
 
 ```bash
 docker-compose up -d
 ```
+
+> 로컬에서 이미 5432 포트를 쓰는 Postgres가 있으면 `memind-postgres` 컨테이너가 뜨지 않습니다. 기존 Postgres를 멈추거나 `docker-compose.yml`의 포트를 바꿔 주세요.
 
 ### Step 2. DB 테이블 생성
 
@@ -106,7 +119,7 @@ make migration_init
 ### 도커 쉘 들어가기
 
 ```bash
-docker-compose exec -it backend /bin/bash
+docker-compose exec -it fastapi /bin/bash
 poetry shell
 ```
 

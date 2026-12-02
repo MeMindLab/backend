@@ -1,7 +1,7 @@
 from uuid import UUID
 from datetime import datetime, date
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class MessageBase(BaseModel):
@@ -44,8 +44,7 @@ class ConversationBase(BaseModel):
     user_id: UUID
     date: date
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MonthlyConversationsResponse(BaseModel):

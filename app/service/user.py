@@ -244,7 +244,7 @@ class UserService:
 
             # 6. 유저와 관련된 모든 보고서 삭제
             report = await self.report_repository.get_report_by_conversation_id(
-                conversation.id
+                conversation.id, user_id
             )
             if report is not None:
                 await self.report_repository.delete_report(report.id)

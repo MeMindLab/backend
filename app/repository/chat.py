@@ -66,6 +66,17 @@ class ConversationRepository:
         await self.session.refresh(instance=new_conversation)
         return new_conversation
 
+    async def get_owned_conversation(
+        self, conversation_id: UUID, user_id: UUID
+    ) -> Conversation | None:
+        query = (
+            select(Conversation)
+            .where(Conversation.id == conversation_id)
+            .where(Conversation.user_id == user_id)
+        )
+        result = await self.session.execute(query)
+        return result.scalars().one_or_none()
+
     async def find_conversations_by_user_id(self, user_id: UUID):
         query = select(Conversation).where(Conversation.user_id == user_id)
         result = await self.session.execute(query)

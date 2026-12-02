@@ -2,6 +2,7 @@ from uuid import UUID
 from datetime import date
 from fastapi import Depends, HTTPException
 
+from app.repository.chat import ConversationRepository
 from app.repository.report import ReportRepository
 from app.service.report import KeywordExtractor, EmotionExtractor, SummaryExtractor
 from app.schemas.report import (
@@ -26,7 +27,11 @@ class ReportService:
         message_getter: MessageGetter = Depends(MessageGetter),
         image_util: ImageUtil = Depends(ImageUtil),
         lemon_service: LemonService = Depends(LemonService),
+        conversation_repository: ConversationRepository = Depends(
+            ConversationRepository
+        ),
     ):
+        self.conversation_repository = conversation_repository
         self.keyword_extractor = keyword_extractor
         self.summary_extractor = summary_extractor
         self.emotion_extractor = emotion_extractor
@@ -35,10 +40,14 @@ class ReportService:
         self.image_util = image_util
         self.lemon_service = lemon_service
 
-    async def get_daily_report(self, conversation_id: UUID) -> ReportBase:
+    async def get_daily_report(
+        self, conversation_id: UUID, user_id: UUID
+    ) -> ReportBase:
         report = await self.report_repository.get_report_by_conversation_id(
-            conversation_id
+            conversation_id, user_id
         )
+        if report is None:
+            raise HTTPException(status_code=404, detail="Report not found")
 
         chat_history = await self.message_getter.get_chat_history(conversation_id)
 
@@ -82,8 +91,11 @@ class ReportService:
 
         return response
 
-    async def get_daily_report_by_id(self, report_id: UUID):
-        report = await self.report_repository.get_report_by_id(report_id)
+    async def get_daily_report_by_id(self, report_id: UUID, user_id: UUID):
+        report = await self.report_repository.get_report_by_id(report_id, user_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail="Report not found")
+
         chat_history = await self.message_getter.get_chat_history(
             report.conversation_id
         )
@@ -130,8 +142,15 @@ class ReportService:
     async def create_report(
         self, conversation_id: UUID, user_id: UUID
     ) -> ReportCreateResponse:
+        # 남의 대화로는 LLM 호출도 레몬 확인도 하지 않도록 가장 먼저 확인한다.
+        conversation = await self.conversation_repository.get_owned_conversation(
+            conversation_id, user_id
+        )
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
         existing_report = await self.report_repository.get_report_by_conversation_id(
-            conversation_id
+            conversation_id, user_id
         )
 
         if existing_report:
@@ -173,19 +192,21 @@ class ReportService:
             keyword=keywords,
         )
 
-    async def get_search_reports(self, keywords, limit: int, cursor: str | None = None):
+    async def get_search_reports(
+        self, keywords, limit: int, user_id: UUID, cursor: str | None = None
+    ):
         result = await self.report_repository.get_search_reports(
-            keywords, limit=limit, cursor=cursor
+            keywords, limit=limit, cursor=cursor, user_id=user_id
         )
 
         return result
 
     async def get_monthly_reports(
-        self, year: int, month: int, limit: int, cursor: UUID | None
+        self, year: int, month: int, limit: int, cursor: UUID | None, user_id: UUID
     ):
         # 해당 월의 대화 리스트 가져오기
         reports = await self.report_repository.get_monthly_reports(
-            month=month, year=year, cursor=cursor, limit=limit
+            month=month, year=year, cursor=cursor, limit=limit, user_id=user_id
         )
 
         return reports

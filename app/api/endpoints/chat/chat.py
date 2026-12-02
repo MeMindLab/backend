@@ -32,19 +32,16 @@ async def start_conversation(
 async def chat_answer(
     req: ChatRequest,
     message_service: MessageService = Depends(),
+    auth: UUID = Depends(get_current_user),
 ):
-    try:
-        answer = await message_service.answer_message(
-            user_text=req.message,
-            conversation_id=req.conversation_id,
-            image_url=req.image_url,
-            is_image=req.is_image,
-        )
-        return {"result": answer}
-
-    except Exception as e:
-        # 오류 처리를 원하는 방식으로 추가합니다.
-        print(f"Error in answering conversation: {e}")
+    answer = await message_service.answer_message(
+        user_text=req.message,
+        conversation_id=req.conversation_id,
+        image_url=req.image_url,
+        is_image=req.is_image,
+        user_id=auth,
+    )
+    return {"result": answer}
 
 
 @chat_module.get("/monthly-conversations", response_model=MonthlyConversationsResponse)

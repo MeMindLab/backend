@@ -1,10 +1,12 @@
 import os
 import sys
 import uuid
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from typing import ClassVar
 
 import pytest_asyncio
 from httpx import AsyncClient
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.models  # noqa: F401 — 모든 모델을 Base.metadata에 등록
@@ -18,7 +20,8 @@ prompt_examples.example = []
 sys.modules.setdefault("app.prompt.examples", prompt_examples)
 
 from app.main import app as fastapi_app  # noqa: E402
-from app.models import Conversation, Lemon, Message, User  # noqa: E402
+from app.models import Conversation, Image, Lemon, Message, User  # noqa: E402
+from app.service.llm import OpenAIClient  # noqa: E402
 from app.service.report import (  # noqa: E402
     EmotionExtractor,
     KeywordExtractor,
@@ -60,10 +63,48 @@ class FakeImageUtil:
     """
 
     calls = 0
+    uploads = 0  # Storage 업로드 호출 횟수
 
     async def get_image_url_by_path(self, file_path: str):
         FakeImageUtil.calls += 1
         return f"http://test/storage/{file_path}"
+
+    async def upload_image_storage(
+        self, file, filename: str, path: str, save_name: str
+    ):
+        FakeImageUtil.uploads += 1
+        extension = filename.split(".")[-1]
+        return Image(path=f"{path}/{save_name}.{extension}", extension=extension)
+
+
+class FakeChatModel(FakeListChatModel):
+    """채팅 LLM 대신 고정 답변을 돌려주고 호출 횟수를 센다."""
+
+    calls: ClassVar[int] = 0
+
+    def _call(self, *args, **kwargs):
+        FakeChatModel.calls += 1
+        return super()._call(*args, **kwargs)
+
+    def get_num_tokens_from_messages(self, messages):
+        # 대화 메모리가 토큰 수를 셀 때 외부 토크나이저를 받지 않도록 고정값을 준다.
+        return 0
+
+
+class FakeOpenAIClient:
+    """OpenAIClient 대역. 채팅 모델과 이미지 생성 클라이언트를 가짜로 제공한다."""
+
+    image_calls = 0
+
+    def __init__(self):
+        self.chat_instance = FakeChatModel(responses=["fake-ai-answer"])
+
+    def create_openai_instance(self):
+        async def generate(**kwargs):
+            FakeOpenAIClient.image_calls += 1
+            return SimpleNamespace(data=[SimpleNamespace(url="http://test/dalle.png")])
+
+        return SimpleNamespace(images=SimpleNamespace(generate=generate))
 
 
 @pytest_asyncio.fixture
@@ -85,6 +126,9 @@ async def client(session_factory):
 
     FakeExtractor.calls = 0
     FakeImageUtil.calls = 0
+    FakeImageUtil.uploads = 0
+    FakeChatModel.calls = 0
+    FakeOpenAIClient.image_calls = 0
     fake = FakeExtractor()
     fake_image_util = FakeImageUtil()
 
@@ -93,6 +137,7 @@ async def client(session_factory):
     for extractor in (KeywordExtractor, SummaryExtractor, EmotionExtractor):
         fastapi_app.dependency_overrides[extractor] = lambda: fake
     fastapi_app.dependency_overrides[ImageUtil] = lambda: fake_image_util
+    fastapi_app.dependency_overrides[OpenAIClient] = FakeOpenAIClient
 
     async with AsyncClient(app=fastapi_app, base_url="http://test") as ac:
         yield ac
@@ -134,3 +179,14 @@ async def user_a(session_factory):
 @pytest_asyncio.fixture
 async def user_b(session_factory):
     return await make_user(session_factory)
+
+
+async def create_report(client, conversation, headers) -> str:
+    """대화 소유자의 토큰으로 리포트를 만들고 report_id를 돌려준다 (가짜 추출기 사용)."""
+    response = await client.post(
+        "/report/create-daily",
+        json={"conversation_id": str(conversation.id)},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["report_id"]

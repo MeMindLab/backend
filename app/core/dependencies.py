@@ -1,17 +1,7 @@
-from fastapi import Depends
-
-from app.core.database import SqlaEngine
-from app.core.config import ConfigTemplate, get_config
+from fastapi import Request
 
 
-async def get_db(
-    config: ConfigTemplate = Depends(get_config),
-):
-    session = SqlaEngine(config).session()
-
-    if session is None:
-        raise Exception("session is not connected")
-    try:
+async def get_db(request: Request):
+    # 엔진은 앱이 시작할 때 만든 것을 쓰고, 세션만 요청마다 새로 열고 닫는다.
+    async with request.app.state.session_factory() as session:
         yield session
-    finally:
-        await session.close()

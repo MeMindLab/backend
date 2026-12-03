@@ -10,6 +10,7 @@ from sqlalchemy import (
     String,
     ForeignKey,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -136,6 +137,10 @@ class Tags(Base, TimestampMixin):
 
 class Report(Base, TimestampMixin):
     __tablename__ = "report"
+    # 대화 하나에 리포트 하나. 409 처리가 이 이름으로 위반을 구분한다.
+    __table_args__ = (
+        UniqueConstraint("conversation_id", name="uq_report_conversation_id"),
+    )
     id = mapped_column(Uuid, primary_key=True, index=True, default=uuid.uuid4)
     drawing_diary_id = mapped_column(
         ForeignKey("drawing_diary.drawing_diary_id", ondelete="CASCADE"),

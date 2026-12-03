@@ -1,6 +1,6 @@
 from uuid import UUID
 from enum import Enum
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from typing import Optional
 from app.models.user import UserRole
@@ -55,8 +55,7 @@ class UserMeResponse(UserSignInResponse):
     mobile: Optional[str] = None
     referral_code: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserWithdrawal(BaseModel):
@@ -71,8 +70,7 @@ class UserValidation(BaseModel):
 class UserSchema(UserMeResponse):
     lemons: Optional[int]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class Token(BaseModel):

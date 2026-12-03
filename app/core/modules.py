@@ -8,20 +8,19 @@ from typing import List
 
 # sqlalchemy
 from sqladmin import Admin
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 # import
-from app.core.database import SqlaEngine
 from app.models.admin import UserAdmin
 from app.api.routers.api import router
-from app.core.config import ConfigTemplate
 from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 from sentry_sdk.integrations.logging import LoggingIntegration
 
 
-def init_routers(app_: FastAPI, config: ConfigTemplate) -> None:
+def init_routers(app_: FastAPI, db_engine: AsyncEngine) -> None:
     app_.include_router(router)
-    # admin dashboard
-    admin = Admin(app_, SqlaEngine(config).engine)
+    # admin dashboard — API와 같은 엔진을 쓴다
+    admin = Admin(app_, db_engine)
     admin.add_view(UserAdmin)
 
 

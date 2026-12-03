@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional, Union
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from uuid import UUID
 
 
@@ -13,8 +13,7 @@ class EmotionBase(BaseModel):
     lethargic_percentage: float
     total_score: int
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ReportSummaryBase(BaseModel):
@@ -32,8 +31,7 @@ class DrawingDiaryBase(BaseModel):
     image_url: str
     image_title: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ReportBase(BaseModel):
@@ -45,8 +43,7 @@ class ReportBase(BaseModel):
     chat_history: List[ReportChatMessageBase]
     images: List[str] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ReportCreateRequest(BaseModel):

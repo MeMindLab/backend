@@ -18,6 +18,19 @@ dockerfile = "docker/Dockerfile"
   min_machines_running = 1
   processes = ['app']
 
+  # DB까지 확인하는 /health가 2xx를 줘야 정상으로 본다. bluegreen 배포는 이 검사를 통과해야 트래픽을 넘긴다.
+  [[http_service.checks]]
+    grace_period = '30s'
+    interval = '10s'
+    timeout = '5s'
+    method = 'GET'
+    path = '/health'
+
+# 새 버전 머신을 따로 띄우고, 헬스체크를 통과하면 트래픽을 넘긴 뒤 기존 머신을 지운다.
+# 통과하지 못하면 기존 머신이 그대로 남는다.
+[deploy]
+  strategy = 'bluegreen'
+
 [[vm]]
   memory = '1gb'
   cpu_kind = 'shared'

@@ -296,3 +296,7 @@ pyrightconfig.json
 app/prompt/
 
 # End of https://www.toptal.com/developers/gitignore/api/python,pycharm
+
+# 개인 작업 계획 문서 (git 미추적)
+docs/
+.gstack/

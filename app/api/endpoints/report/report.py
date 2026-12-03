@@ -36,21 +36,24 @@ async def get_reports(
     conversation_id: UUID = Path(
         ..., title="User ID", description="The ID of the user"
     ),
+    auth: UUID = Depends(get_current_user),
     report_service: ReportService = Depends(),
 ):
-    result = await report_service.get_daily_report(conversation_id)
+    result = await report_service.get_daily_report(conversation_id, user_id=auth)
     return result
 
 
 @report_module.post("/search", response_model=ReportListResponse)
 async def search_reports(
     q: ReportListRequest = Depends(),
+    auth: UUID = Depends(get_current_user),
     report_service: ReportService = Depends(),
 ):
     reports = await report_service.get_search_reports(
         keywords=q.keywords,
         limit=q.limit,
         cursor=q.cursor,
+        user_id=auth,
     )
     next_cursor = str(reports[-1].snowflake_id) if len(reports) >= q.limit else None
 
@@ -82,10 +85,11 @@ async def monthly_reports_handler(
     month: int = Query(..., description="Month of the reports"),
     limit: int = Query(20, ge=1, le=100, description="Number of reports per page"),
     cursor: Optional[str] = Query(None, description="Cursor for pagination"),
+    auth: UUID = Depends(get_current_user),
     report_service: ReportService = Depends(),
 ):
     reports = await report_service.get_monthly_reports(
-        year=year, month=month, cursor=cursor, limit=limit
+        year=year, month=month, cursor=cursor, limit=limit, user_id=auth
     )
 
     next_cursor = str(reports[-1].snowflake_id) if len(reports) >= limit else None
@@ -129,7 +133,8 @@ async def weekly_scores_handler(
 @report_module.get("/{report_id}")
 async def get_reports_handler(
     report_id: UUID = Path(..., title="Report ID", description="The ID of the Report"),
+    auth: UUID = Depends(get_current_user),
     report_service: ReportService = Depends(),
 ):
-    result = await report_service.get_daily_report_by_id(report_id)
+    result = await report_service.get_daily_report_by_id(report_id, user_id=auth)
     return result

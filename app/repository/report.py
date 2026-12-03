@@ -13,7 +13,13 @@ from app.models.chat import Conversation
 from app.core.dependencies import get_db
 
 
+def owned_by(query, user_id: UUID):
+    query = query.join(Conversation).where(Conversation.user_id == user_id)
+    return query
+
+
 class ReportRepository:
+    # create_* 메서드는 flush만 한다. commit은 ReportService.create_report가 한 번만 한다.
     def __init__(
         self,
         session: AsyncSession = Depends(get_db),
@@ -24,15 +30,13 @@ class ReportRepository:
         tags = Tags(tags=keywords, report_summary_id=report_summary_id)
 
         self.session.add(tags)
-        await self.session.commit()
-        await self.session.refresh(tags)
+        await self.session.flush()
         return tags
 
     async def create_report_summary(self, summary: str) -> ReportSummary:
         report_summary = ReportSummary(contents=summary)
         self.session.add(report_summary)
-        await self.session.commit()
-        await self.session.refresh(report_summary)
+        await self.session.flush()
         return report_summary
 
     async def create_drawing_diary(
@@ -56,8 +60,7 @@ class ReportRepository:
         )
 
         self.session.add(emotion)
-        await self.session.commit()
-        await self.session.refresh(emotion)
+        await self.session.flush()
         return emotion
 
     async def update_emotion(self, emotion: Emotion) -> Emotion:
@@ -80,11 +83,10 @@ class ReportRepository:
             conversation_id=conversation_id,
         )
         self.session.add(report)
-        await self.session.commit()
-        await self.session.refresh(report)
+        await self.session.flush()
         return report
 
-    async def get_report_by_id(self, report_id: UUID) -> Report:
+    async def get_report_by_id(self, report_id: UUID, user_id: UUID) -> Report | None:
         query = (
             select(Report)
             .options(
@@ -94,11 +96,14 @@ class ReportRepository:
             )
             .where(Report.id == report_id)
         )
+        query = owned_by(query, user_id)
 
         result = await self.session.execute(query)
         return result.scalars().first()
 
-    async def get_report_by_conversation_id(self, conversation_id: UUID) -> Report:
+    async def get_report_by_conversation_id(
+        self, conversation_id: UUID, user_id: UUID
+    ) -> Report | None:
         query = (
             select(Report)
             .options(
@@ -108,6 +113,7 @@ class ReportRepository:
             )
             .where(Report.conversation_id == conversation_id)
         )
+        query = owned_by(query, user_id)
         result = await self.session.execute(query)
         return result.scalars().first()
 
@@ -135,6 +141,7 @@ class ReportRepository:
         self,
         keywords: str,
         limit: int,
+        user_id: UUID,
         cursor: str | None = None,
     ):
         keyword_list = [keyword.strip() for keyword in keywords.split(" ")]
@@ -164,6 +171,8 @@ class ReportRepository:
                 selectinload(Report.report_summary).selectinload(ReportSummary.tags),
             )
         )
+        # 태그 조회는 전체 사용자 대상이므로, 최종 Report 쿼리에서 소유자를 걸러낸다.
+        query = owned_by(query, user_id)
 
         if cursor is not None:
             cursor_int = int(cursor)  # Convert cursor to integer
@@ -183,6 +192,7 @@ class ReportRepository:
         month: int,
         year: int,
         limit: int,
+        user_id: UUID,
         cursor: str | None = None,
     ):
         # 월의 시작일과 마지막일 계산
@@ -205,6 +215,7 @@ class ReportRepository:
                 selectinload(Report.drawing_diary),  # DrawingDiary 로드
             )
         )
+        query = owned_by(query, user_id)
 
         if cursor is not None:
             cursor_int = int(cursor)  # Convert cursor to integer
@@ -232,7 +243,8 @@ class ReportRepository:
             .join(Conversation)  # Conversation 테이블 조인
             .filter(
                 Report.created_at >= start_of_week,
-                Report.created_at <= end_of_week,
+                # date는 자정으로 비교되므로 target_date 당일 리포트까지 포함하려면 다음 날 자정 미만으로 비교
+                Report.created_at < end_of_week + timedelta(days=1),
                 Conversation.user_id == user_id,  # 사용자 ID 필터링
             )
             .order_by(Report.created_at)

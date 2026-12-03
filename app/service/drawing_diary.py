@@ -31,12 +31,14 @@ class DrawingDiaryService:
         image_url: str,
         image_title: str,
         conversation_id: UUID,
+        user_id: UUID,
     ):
         if not image_url or not image_title:
             raise HTTPException(status_code=400, detail="Invalid image url or title")
 
+        # 요청자 소유의 리포트만 조회되므로, 남의 대화면 아래에서 404가 된다.
         existing_report = await self.report_repository.get_report_by_conversation_id(
-            conversation_id
+            conversation_id, user_id
         )
         if not existing_report:
             raise HTTPException(status_code=404, detail="Report not found")

@@ -8,6 +8,8 @@ from fastapi.security import (
 from jose import JWTError
 
 from app.auth.jwt_hanlder import decode_token
+from app.models.user import UserRole
+from app.repository.user import UserRepository
 
 http_bearer = HTTPBearer(auto_error=False)
 
@@ -49,3 +51,18 @@ def get_current_user(token: Annotated[str, Depends(authenticate_bearer)]) -> int
         )
     except Exception as e:
         raise credentials_exception
+
+
+# 관리자 권한 확인
+async def get_current_admin(
+    user_id: Annotated[str, Depends(get_current_user)],
+    user_repository: UserRepository = Depends(UserRepository),
+) -> str:
+    user = await user_repository.find_user_by_id(user_id)
+
+    if user is None or user.role != UserRole.admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="관리자 권한이 필요합니다"
+        )
+
+    return user_id

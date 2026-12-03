@@ -1,5 +1,5 @@
 from uuid import UUID
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from datetime import date, datetime
 
 from app.core.dependencies import get_db
@@ -23,7 +23,11 @@ class MessageService:
         openai_chat_client: OpenAIClient = Depends(OpenAIClient),
         message_repository: MessageRepository = Depends(),
         image_service: ImageService = Depends(),
+        conversation_repository: ConversationRepository = Depends(
+            ConversationRepository
+        ),
     ):
+        self.conversation_repository = conversation_repository
         self.session = session
         self.llm = openai_chat_client.chat_instance
         self.chat_prompt = PromptGenerator().generate_chat_prompt()
@@ -49,8 +53,20 @@ class MessageService:
         return messages
 
     async def answer_message(
-        self, user_text: str, conversation_id: UUID, image_url: str, is_image: bool
+        self,
+        user_text: str,
+        conversation_id: UUID,
+        image_url: str,
+        is_image: bool,
+        user_id: UUID,
     ):
+        # 남의 대화는 메시지를 읽지도 저장하지도 않도록 가장 먼저 확인한다.
+        conversation = await self.conversation_repository.get_owned_conversation(
+            conversation_id, user_id
+        )
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
         # 이전 대화 내역이 있으면 채팅에 추가합니다.
         messages = await self.get_all_full_messages(conversation_id)
         order = len(messages)

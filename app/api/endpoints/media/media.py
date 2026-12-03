@@ -55,6 +55,7 @@ class GenerateImageResponse(BaseModel):
 async def generate_image(
     drawing_diary_service: DrawingDiaryService = Depends(DrawingDiaryService),
     q: GenerateImageRequest = Depends(),
+    auth: UUID = Depends(get_current_user),
 ):
     result = await drawing_diary_service.generate_image(keywords=q.keywords)
     return GenerateImageResponse(image_url=result)
@@ -74,11 +75,13 @@ class UpdateImageResponse(BaseModel):
 async def update_dalle_image(
     update_request: UpdateImageRequest = Depends(),
     drawing_service: DrawingDiaryService = Depends(),
+    auth: UUID = Depends(get_current_user),
 ):
     await drawing_service.create_drawing_diary(
         image_url=update_request.image_url,
         conversation_id=update_request.conversation_id,
         image_title=update_request.image_title,
+        user_id=auth,
     )
 
     return UpdateImageResponse(message="success to save")

@@ -91,11 +91,24 @@ poetry shell
 - ![docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
 - ![docker-compose](https://img.shields.io/badge/Docker_Compose-000000?logo=docsdotrs&logoColor=white)
 
+### Step 0. 환경변수 설정
+
+`.env.example`을 복사해 `.env`를 만들고 값을 채웁니다. `.env`가 없으면 서버가 시작되지 않습니다.
+
+```bash
+cp .env.example .env
+```
+
+- DB는 기본값 그대로 두면 docker-compose의 로컬 Postgres(`memind-postgres`)에 연결됩니다.
+- 리포트·그림일기 기능은 `app/prompt/keyword.yaml`, `app/prompt/image.yaml` 프롬프트 파일이 필요합니다. 이 파일들은 git에 포함되어 있지 않으므로 별도로 받아 `app/prompt/`에 넣어 주세요.
+
 ### Step 1. 서버 실행
 
 ```bash
 docker-compose up -d
 ```
+
+> 로컬에서 이미 5432 포트를 쓰는 Postgres가 있으면 `memind-postgres` 컨테이너가 뜨지 않습니다. 기존 Postgres를 멈추거나 `docker-compose.yml`의 포트를 바꿔 주세요.
 
 ### Step 2. DB 테이블 생성
 
@@ -106,12 +119,21 @@ make migration_init
 ### 도커 쉘 들어가기
 
 ```bash
-docker-compose exec -it backend /bin/bash
+docker-compose exec -it fastapi /bin/bash
 poetry shell
 ```
 
 ### 테스트 실행하기
 
+테스트는 로컬 Postgres의 별도 DB `memind_test`를 씁니다. OpenAI 키와 비공개 프롬프트 파일(`keyword.yaml`, `image.yaml`)은 필요 없습니다.
+
 ```bash
-pytest .
+# 테스트 DB 생성 (처음 한 번)
+docker-compose exec memind-postgres psql -U dev -c "CREATE DATABASE memind_test;"
+
+# 실행
+poetry run pytest -q
 ```
+
+- 테스트는 실행할 때마다 `memind_test`의 테이블을 지우고 다시 만듭니다. 개발 DB(`dev`)는 건드리지 않습니다.
+- 테스트를 여러 개 동시에 실행하지 마세요. 같은 테스트 DB를 쓰기 때문에 서로의 데이터를 지웁니다.

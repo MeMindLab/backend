@@ -2,9 +2,9 @@
 
 AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, SQLAlchemy async, PostgreSQL, LangChain/OpenAI)를 리팩토링한 기록이다. 운영 중인 코드에서 보안·데이터 정합성·DB 자원 문제를 찾아 테스트로 재현하고 고쳤다.
 
-- 기간: 2026-12-02 ~ 12-03
-- 브랜치: `refactor/phase1` (아직 운영에 배포하지 않음)
-- 테스트: 0개 → 56개
+- 기간: 2026-12-02 ~ 12-04
+- 브랜치: `refactor/phase1`(`dev`·`main` 병합, 운영 배포는 아직), 로그 정비는 `refactor/logging`
+- 테스트: 0개 → 76개
 
 ## 1. 요약
 
@@ -16,6 +16,7 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
 | 같은 대화에 리포트가 2개 생길 수 있었다 | DB 유니크 제약, 경쟁에서 진 요청은 409 | 같은 대화 동시 요청 `[200, 409]`, 리포트 1건 |
 | PR에 자동 검사가 없고 `main` push가 테스트 없이 배포됐다 | GitHub Actions: lint·test → Docker build → 배포, 브랜치 보호 | 실패 테스트를 넣은 PR이 병합 차단(`BLOCKED`)되는 것을 확인 |
 | 서버가 정상인지 확인할 방법이 없었고, 배포는 기존 서버를 바로 교체했다 | `/health`(DB 확인)·`/health/live`·`/health/ready`, Docker 헬스체크, Fly 헬스체크와 Blue/Green 배포 | DB 장애 시 503·`unhealthy`, 복구 시 `healthy` 확인 (Fly 전환은 첫 배포 때 확인) |
+| 오류가 나도 어떤 요청이었는지 찾을 수 없었고, 예외는 `print`로만 남았다 | 요청 ID, 요청마다 JSON 한 줄 로그(라우트·상태·소요시간·사용자), 5xx는 ERROR, `print` 8곳 → `logger` | 요청 ID로 한 요청의 로그를 모음. 엔드포인트별 응답시간 기준선 확보: 조회 API P95 1.6~1.9초, 검색 4.9초, `/users/me` 0.18초 |
 
 모든 수치는 로컬 장비에서 같은 조건으로 전후를 잰 값이다. 운영 환경의 성능이 아니다. 측정 조건은 부록 A에 있다.
 
@@ -128,10 +129,47 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
 - **배포 후 확인 명령:** `fly status`(머신 상태), `fly checks list`(헬스체크 결과), `fly releases --image`(배포 기록과 이미지 라벨). 문제가 생기면 `fly releases --image`에서 이전 이미지를 찾아 `fly deploy --image <이전 이미지>`로 되돌린다.
 - **커밋:** `cd28838`, `26865b3`
 
+### 2-7. 오류가 나도 어떤 요청이었는지 알 수 없었다
+
+- **증상:**
+  - 앱 로그는 헬스체크 한 곳뿐이었고, 예외는 `print(e)` 8곳으로 남아 스택트레이스도 Sentry 전송도 없었다. 그중 4곳은 예외를 삼켜 오류가 어디에도 기록되지 않았다.
+  - 요청 ID가 없어 "오류가 났다"는 제보를 받아도 어느 요청인지 로그에서 찾을 수 없었다.
+  - 로그 형식은 우리가 정한 것이 아니었다. Supabase가 불러오는 `realtime` 패키지가 import 시점에 `logging.basicConfig(level=INFO)`를 실행해 루트 로거를 설정하고 있었다.
+- **해결:**
+
+  | 대상 | 변경 |
+  |---|---|
+  | 로그 형식 | 표준 `logging` + JSON 한 줄 포매터. `force=True`로 라이브러리가 붙인 설정을 지우고, `httpx`(외부 요청 URL)·`uvicorn.access`·`sqlalchemy.engine`은 WARNING 이상만 |
+  | 요청 ID | 미들웨어가 요청마다 ID를 정해 `X-Request-ID` 응답 헤더와 Sentry 태그에 붙인다. 클라이언트가 보낸 ID는 `[A-Za-z0-9._-]{1,64}`일 때만 쓴다. `contextvars` + 로그 레코드 팩토리로 모든 로그에 `request_id`가 자동으로 붙는다 |
+  | 요청 로그 | 요청마다 한 줄: `method`, `path`(쿼리 제외), `route`(라우트 템플릿), `status`, `duration_ms`, `user_id`. 5xx와 처리되지 않은 예외는 ERROR(예외는 스택트레이스 포함). 헬스체크·문서 경로는 남기지 않는다 |
+  | `print` 8곳 | 예외를 삼키는 곳은 `logger.exception`, 다시 던지는 곳은 예외 이름만 WARNING (스택트레이스는 요청 로그가 한 번 남긴다) |
+
+- **설계:**
+  - 로그 레코드 팩토리를 쓴 이유: 로거 Filter는 하위 로거에서 올라온 로그에 적용되지 않고, 핸들러 Filter는 그 핸들러에서만 동작한다.
+  - `user_id`는 `request.state`로 넘긴다. 인증 의존성이 동기 함수라 스레드풀에서 실행되어 `contextvars` 값이 미들웨어로 돌아오지 않는다.
+  - 집계는 `path`가 아니라 `route`로 한다. `/report/detail/{conversation_id}`는 요청마다 경로가 달라 `path`로는 엔드포인트별 집계가 되지 않는다.
+- **검증:**
+  - 테스트 16개. 구현 전 실패를 확인했다(헤더 없음, 요청 로그 0줄, `request_id` 속성 없음, 5xx가 INFO 등).
+  - 처리되지 않은 예외가 Sentry에 한 번만 가는지 테스트용 Sentry 전송기로 확인했다 (요청 로그와 Sentry ASGI 미들웨어가 같은 예외를 각각 보내지 않음).
+  - 로컬 서버 로그: `{"logger": "app.request", "message": "GET /report/detail/1 401", "request_id": "demo-req-001", ..., "duration_ms": 2.2}`
+- **엔드포인트별 응답시간 기준선:** 요청 로그를 `route`별로 묶어 P50·P95·P99·5xx 비율을 계산하는 `scripts/analyze_latency.py`로 쟀다. 조건은 부록 A, 원본은 부록 B.
+
+  | 엔드포인트 | P50 | P95 |
+  |---|---|---|
+  | `POST /report/search` | 3.74초 | 4.90초 |
+  | `GET /report/{report_id}` | 1.20초 | 1.90초 |
+  | `GET /report/detail/{conversation_id}` | 1.22초 | 1.79초 |
+  | `GET /report/monthly-reports`, `/report/weekly-scores`, `/chat/monthly-conversations` | 1.06~1.08초 | 1.65~1.76초 |
+  | `GET /users/me` | 0.06초 | 0.18초 |
+
+  - `/users/me`만 빠르다. 느린 엔드포인트는 모두 요청마다 Supabase 클라이언트를 새로 만드는 `ImageUtil`에 의존하고, 이 생성이 따로 재서 1회 50.1ms였다. 유력한 원인이지만 고친 뒤 재측정으로 확정해야 한다.
+  - 검색은 여기에 약 2.6초가 더 든다. 태그(JSONB) 검색에 인덱스가 없다.
+- **커밋:** 이 보고서와 같은 브랜치의 로그·측정 커밋
+
 ## 3. 검증 방식
 
 - **고치기 전에 실패하는 테스트를 먼저 썼다.** 버그가 실제로 재현되는 것을 본 뒤 고쳤다. 각 항목의 "고치기 전 실패"가 그 기록이다.
-- **실제 외부 서비스 없이 돌아간다.** LLM, Supabase Storage는 가짜로 바꾸고, 별도 테스트 DB(`memind_test`)를 쓴다. OpenAI 키와 비공개 프롬프트 파일이 없어도 56개가 통과한다.
+- **실제 외부 서비스 없이 돌아간다.** LLM, Supabase Storage는 가짜로 바꾸고, 별도 테스트 DB(`memind_test`)를 쓴다. OpenAI 키와 비공개 프롬프트 파일이 없어도 76개가 통과한다.
 - **커밋할 파일만 꺼낸 깨끗한 복사본과 GitHub Actions에서도 돌렸다.** 로컬에만 있는 파일에 기대는 테스트가 없음을 확인했다.
 - **동시성은 실제로 겹치게 만들었다.** 가짜 LLM 단계에서 두 요청이 서로를 기다리게 해, 둘 다 사전 확인을 통과한 상태를 재현했다.
 - **측정은 같은 조건으로 전후를 쟀다.** 개선이 없는 구간은 개선이 없다고 기록했다(엔진 공유 이후의 조회 성능).
@@ -149,6 +187,11 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
   - 운영 DB에 같은 대화의 중복 리포트가 없는지 확인한 뒤, 마이그레이션을 직접 실행해야 한다(배포 과정에 마이그레이션 자동 실행이 없다).
 - **채팅은 여전히 LLM 응답 동안 DB 연결을 쥔다.** 리포트 생성만 고쳤다.
 - **동시 요청이 사전 확인을 함께 통과하면 LLM 비용은 두 번 든다.** 한쪽은 400·409로 끝나지만 LLM은 이미 호출됐다.
+- **SQL 로그(`echo=True`)를 아직 끄지 않았다.** SQL 파라미터(일기 원문 포함)가 SQLAlchemy 자체 핸들러와 JSON 로그로 두 번 남는다. `echo`는 하위 로거 레벨을 직접 INFO로 설정해 로거 레벨 조정으로는 막히지 않는다. 엔진의 `echo` 끄기와 `hide_parameters=True`가 필요하다. 응답시간 측정 중에도 SQL 로그가 39,840줄 남았다.
+- **조회 API가 요청마다 Supabase 클라이언트를 만든다** (1회 50.1ms). 앱 수명 동안 하나를 공유하고 같은 조건으로 재측정해야 한다.
+- **검색 API가 가장 느리다** (P95 4.9초). 태그 검색 인덱스와 실행 계획 확인이 필요하다.
+- **숫자가 아닌 `cursor`를 보내면 400이 아니라 500이 난다** (`app/repository/report.py`의 `int()` 변환).
+- **부하 측정에서 검색 요청 13건이 클라이언트 연결 오류로 끝났다.** 서버 로그에는 300건 모두 200으로 남았고 uvicorn이 `h11 LocalProtocolError`를 남겼다. 원인은 확인하지 못했다.
 
 ---
 
@@ -181,6 +224,37 @@ export BENCH_TOKEN=$(SUPABASE_DATABASE_HOST=localhost poetry run python scripts/
 # 4) 측정 (인자는 결과 줄에 붙는 이름)
 export BENCH_DB_DSN=postgresql://dev:dev1234@localhost:5432/dev
 poetry run python scripts/bench.py after
+```
+
+### 엔드포인트별 응답시간 기준선 (2-7)
+
+| 항목 | 값 |
+|---|---|
+| 요청 | LLM을 호출하지 않는 조회 7개: `/users/me`, `/chat/monthly-conversations`, `/report/detail/{id}`, `/report/{id}`, `/report/search`, `/report/monthly-reports`, `/report/weekly-scores` |
+| 요청 수 / 동시성 | 엔드포인트마다 300 / 10, 엔드포인트별로 차례로. 준비 요청 10회는 요청 ID 접두사(`warmup-`)로 구분해 제외 |
+| 데이터 | 부하 측정 전용 DB `memind_load`: 사용자 501명, 메시지 425,110건, 리포트 30,365건. 측정 사용자는 365일치 |
+| 응답시간 | 서버 요청 로그의 `duration_ms` (미들웨어 안쪽에서 잰 앱 처리 시간, 네트워크 제외) |
+| 서버 | 호스트에서 `uvicorn app.main:app --port 8001`, 워커 1개. `echo=True` 상태 그대로 |
+| 외부 서비스 | `SUPABASE_URL`·`SUPABASE_KEY`는 형식만 맞춘 합성 값 (합성 데이터에 이미지가 없어 Storage 호출 없음), `SENTRY_DSN` 비움 |
+| 장비·버전 | 위 측정과 같음 |
+
+```bash
+# 1) 부하 측정 전용 DB와 스키마
+docker-compose exec memind-postgres psql -U dev -c "CREATE DATABASE memind_load;"
+SUPABASE_DATABASE_HOST=localhost SUPABASE_DATABASE_NAME=memind_load poetry run alembic upgrade head
+
+# 2) 합성 데이터와 토큰 (토큰은 환경변수로만 전달)
+export LOAD_TOKEN=$(SUPABASE_DATABASE_HOST=localhost SUPABASE_DATABASE_NAME=memind_load \
+  poetry run python scripts/load_seed.py)
+
+# 3) 측정 대상 서버 (로그를 파일로)
+SUPABASE_DATABASE_HOST=localhost SUPABASE_DATABASE_NAME=memind_load SENTRY_DSN= \
+  SUPABASE_URL=http://supabase.invalid SUPABASE_KEY=synthetic.load-test.key \
+  poetry run uvicorn app.main:app --port 8001 > server.log 2>&1 &
+
+# 4) 요청 보내기와 집계
+poetry run python scripts/load_requests.py
+poetry run python scripts/analyze_latency.py server.log --request-id-prefix load-
 ```
 
 ### 리포트 생성 트랜잭션 측정 (2-3)
@@ -240,3 +314,20 @@ final: n=400 c=20 p50=2355ms p95=3838ms max=4333ms errors=0 rps=8 db_conn_peak=9
 ```
 
 요청 1건의 트랜잭션 수는 6개에서 2개(읽기 1, 쓰기 1)로 줄었다.
+
+### 엔드포인트별 응답시간 기준선
+
+```text
+endpoint                                       count      p50      p95       p99     mean   5xx%
+------------------------------------------------------------------------------------------------
+POST /report/search                              300   3739.6   4900.0   5392.1    3728.2    0.0
+GET /report/{report_id}                          300   1200.5   1896.5   2045.6    1253.6    0.0
+GET /report/detail/{conversation_id}             300   1218.9   1788.5   2025.9    1272.9    0.0
+GET /report/monthly-reports                      300   1075.7   1755.7   1821.7    1134.0    0.0
+GET /report/weekly-scores                        300   1064.0   1724.1   1950.2    1121.3    0.0
+GET /chat/monthly-conversations                  300   1075.1   1647.0   1871.0    1125.1    0.0
+GET /users/me                                    300     64.6    176.4    451.0      82.9    0.0
+단위 ms. * 요청 100건 미만이라 P99는 참고용
+```
+
+`ImageUtil()` 생성 시간 (같은 합성 설정, 50회 평균): 50.1 ms

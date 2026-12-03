@@ -27,8 +27,7 @@ class SummaryExtractor:
         json_output_parser = JsonOutputParser(pydantic_object=SummaryResponse)
         # OutputFixingParser로 JsonOutputParser를 감쌉니다.
         output_parser = OutputFixingParser.from_llm(
-            parser=json_output_parser,
-            llm=self.llm
+            parser=json_output_parser, llm=self.llm
         )
         chain = self.prompt | self.llm | output_parser
 

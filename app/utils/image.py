@@ -1,6 +1,7 @@
 import os
 import uuid
 import io
+from functools import lru_cache
 from urllib.parse import urlparse
 from PIL import Image
 from fastapi import Depends
@@ -12,15 +13,24 @@ from app.core.config import get_config, ConfigTemplate
 from app.models.image import Image as ImageModel
 
 
+@lru_cache
+def get_supabase_client(supabase_url: str, supabase_key: str) -> AsyncClient:
+    """Supabase 클라이언트를 설정값당 하나만 만들어 공유한다.
+
+    생성에 약 50ms가 걸리는데, ImageUtil은 FastAPI가 요청마다 새로 만든다.
+    처음 쓰일 때 만들므로, 키가 잘못돼도 서버 시작은 지금처럼 막지 않는다.
+    """
+    return AsyncClient(supabase_key=supabase_key, supabase_url=supabase_url)
+
+
 class ImageUtil:
     def __init__(
         self,
         config: ConfigTemplate = Depends(get_config),
     ):
         self.config = config
-        self.supabase_client = AsyncClient(
-            supabase_key=config.SUPABASE_KEY,
-            supabase_url=config.SUPABASE_URL,
+        self.supabase_client = get_supabase_client(
+            config.SUPABASE_URL, config.SUPABASE_KEY
         )
 
     def extract_path_and_extension(self, url: str) -> tuple[str, str]:

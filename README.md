@@ -125,6 +125,15 @@ poetry shell
 
 ### 테스트 실행하기
 
+테스트는 로컬 Postgres의 별도 DB `memind_test`를 씁니다. OpenAI 키와 비공개 프롬프트 파일(`keyword.yaml`, `image.yaml`)은 필요 없습니다.
+
 ```bash
-pytest .
+# 테스트 DB 생성 (처음 한 번)
+docker-compose exec memind-postgres psql -U dev -c "CREATE DATABASE memind_test;"
+
+# 실행
+poetry run pytest -q
 ```
+
+- 테스트는 실행할 때마다 `memind_test`의 테이블을 지우고 다시 만듭니다. 개발 DB(`dev`)는 건드리지 않습니다.
+- 테스트를 여러 개 동시에 실행하지 마세요. 같은 테스트 DB를 쓰기 때문에 서로의 데이터를 지웁니다.

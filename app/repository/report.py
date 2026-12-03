@@ -19,6 +19,7 @@ def owned_by(query, user_id: UUID):
 
 
 class ReportRepository:
+    # create_* 메서드는 flush만 한다. commit은 ReportService.create_report가 한 번만 한다.
     def __init__(
         self,
         session: AsyncSession = Depends(get_db),
@@ -29,15 +30,13 @@ class ReportRepository:
         tags = Tags(tags=keywords, report_summary_id=report_summary_id)
 
         self.session.add(tags)
-        await self.session.commit()
-        await self.session.refresh(tags)
+        await self.session.flush()
         return tags
 
     async def create_report_summary(self, summary: str) -> ReportSummary:
         report_summary = ReportSummary(contents=summary)
         self.session.add(report_summary)
-        await self.session.commit()
-        await self.session.refresh(report_summary)
+        await self.session.flush()
         return report_summary
 
     async def create_drawing_diary(
@@ -61,8 +60,7 @@ class ReportRepository:
         )
 
         self.session.add(emotion)
-        await self.session.commit()
-        await self.session.refresh(emotion)
+        await self.session.flush()
         return emotion
 
     async def update_emotion(self, emotion: Emotion) -> Emotion:
@@ -85,8 +83,7 @@ class ReportRepository:
             conversation_id=conversation_id,
         )
         self.session.add(report)
-        await self.session.commit()
-        await self.session.refresh(report)
+        await self.session.flush()
         return report
 
     async def get_report_by_id(self, report_id: UUID, user_id: UUID) -> Report | None:

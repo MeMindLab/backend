@@ -3,7 +3,7 @@ from fastapi import Depends
 
 
 from typing import Optional
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
 from app.models.lemon import Lemon
 from app.core.dependencies import get_db
 
@@ -16,6 +16,21 @@ class LemonRepository:
         query = select(Lemon).filter(Lemon.user_id == user_id)
         result = await self.session.execute(query)
         return result.scalar()
+
+    async def try_decrement(self, user_id: UUID) -> bool:
+        """잔량이 있을 때만 1을 차감하고, 차감했는지를 돌려준다.
+
+        확인과 차감이 한 문장이라 동시에 요청이 와도 DB가 한 건만 통과시킨다.
+        commit은 호출하는 쪽이 한다 (리포트 저장과 한 트랜잭션으로 묶기 위해).
+        """
+        query = (
+            update(Lemon)
+            .where(Lemon.user_id == user_id, Lemon.lemon_count > 0)
+            .values(lemon_count=Lemon.lemon_count - 1)
+            .returning(Lemon.id)
+        )
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none() is not None
 
     # save lemon
     async def save_lemon(self, lemon: Lemon) -> Lemon:

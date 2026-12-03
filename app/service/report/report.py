@@ -1,8 +1,11 @@
 from uuid import UUID
 from datetime import date
 from fastapi import Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import get_db
 from app.repository.chat import ConversationRepository
+from app.repository.lemon import LemonRepository
 from app.repository.report import ReportRepository
 from app.service.report import KeywordExtractor, EmotionExtractor, SummaryExtractor
 from app.schemas.report import (
@@ -30,7 +33,12 @@ class ReportService:
         conversation_repository: ConversationRepository = Depends(
             ConversationRepository
         ),
+        lemon_repository: LemonRepository = Depends(LemonRepository),
+        session: AsyncSession = Depends(get_db),
     ):
+        # 같은 요청 안에서는 모든 리포지토리가 이 세션을 함께 쓴다.
+        self.session = session
+        self.lemon_repository = lemon_repository
         self.conversation_repository = conversation_repository
         self.keyword_extractor = keyword_extractor
         self.summary_extractor = summary_extractor
@@ -158,34 +166,45 @@ class ReportService:
                 status_code=400, detail="Report already exists for this conversation"
             )
 
-        # LLM 호출 및 리포트 저장 전에 레몬 잔여량을 먼저 확인
+        # 빠른 거절: 레몬이 없으면 LLM을 호출하지 않는다.
         lemon = await self.lemon_service.get_lemon_by_user_id(user_id)
         if lemon.lemon_count <= 0:
             raise HTTPException(status_code=400, detail="Insufficient lemons")
 
-        keywords_result = await self.keyword_extractor.get_keywords(conversation_id)
+        chat_history = await self.message_getter.get_chat_history(conversation_id)
+        # 읽기 트랜잭션을 끝내 LLM 응답을 기다리는 동안 DB 연결을 쥐지 않는다.
+        await self.session.commit()
+
+        keywords_result = await self.keyword_extractor.get_keywords(chat_history)
         keywords = keywords_result["keywords"]
 
-        summary_result = await self.summary_extractor.get_summary(conversation_id)
+        summary_result = await self.summary_extractor.get_summary(chat_history)
         summary = summary_result["summary"]
 
-        emotion_result = await self.emotion_extractor.get_emotions(conversation_id)
+        emotion_result = await self.emotion_extractor.get_emotions(chat_history)
 
-        report_summary = await self.report_repository.create_report_summary(summary)
-        await self.report_repository.create_tags(keywords, report_summary.id)
-        emotion = await self.report_repository.create_emotion(
-            emotions=emotion_result["emotions"],
-            sentiment=emotion_result["sentiment"],
-        )
+        # 레몬 차감과 리포트 저장은 함께 성공하거나 함께 취소된다.
+        try:
+            # 위의 잔액 확인 뒤에 다른 요청이 먼저 차감했을 수 있어 여기서 확정한다.
+            if not await self.lemon_repository.try_decrement(user_id):
+                raise HTTPException(status_code=400, detail="Insufficient lemons")
 
-        report = await self.report_repository.create_report(
-            drawing_diary_id=None,
-            emotion_id=emotion.id,
-            report_summary_id=report_summary.id,
-            conversation_id=conversation_id,
-        )
-
-        await self.lemon_service.decrement_lemon_by_user_id(user_id)
+            report_summary = await self.report_repository.create_report_summary(summary)
+            await self.report_repository.create_tags(keywords, report_summary.id)
+            emotion = await self.report_repository.create_emotion(
+                emotions=emotion_result["emotions"],
+                sentiment=emotion_result["sentiment"],
+            )
+            report = await self.report_repository.create_report(
+                drawing_diary_id=None,
+                emotion_id=emotion.id,
+                report_summary_id=report_summary.id,
+                conversation_id=conversation_id,
+            )
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
 
         return ReportCreateResponse(
             report_id=report.id,

@@ -78,6 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
-      - run: flyctl deploy --remote-only
+      # 배포 기록(fly releases)의 이미지에 커밋 SHA를 붙여 운영에 떠 있는 코드를 추적한다.
+      - run: flyctl deploy --remote-only --image-label ${{ github.sha }}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

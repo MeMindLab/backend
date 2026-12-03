@@ -1,6 +1,7 @@
 from uuid import UUID
 from datetime import date
 from fastapi import Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
@@ -202,6 +203,16 @@ class ReportService:
                 conversation_id=conversation_id,
             )
             await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            # 위의 기존 리포트 확인을 동시에 통과한 요청은 유니크 제약에서 막힌다.
+            # asyncpg의 원래 예외는 exc.orig.__cause__에 있다 (exc.orig에는 제약 이름이 없다).
+            constraint = getattr(exc.orig.__cause__, "constraint_name", None)
+            if constraint != "uq_report_conversation_id":
+                raise
+            raise HTTPException(
+                status_code=409, detail="Report already exists for this conversation"
+            ) from exc
         except Exception:
             await self.session.rollback()
             raise

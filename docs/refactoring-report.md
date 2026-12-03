@@ -4,7 +4,7 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
 
 - 기간: 2026-12-02 ~ 12-04
 - 브랜치: `refactor/phase1`(`dev`·`main` 병합, 운영 배포는 아직), 로그 정비는 `refactor/logging`
-- 테스트: 0개 → 76개
+- 테스트: 0개 → 77개
 
 ## 1. 요약
 
@@ -17,6 +17,7 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
 | PR에 자동 검사가 없고 `main` push가 테스트 없이 배포됐다 | GitHub Actions: lint·test → Docker build → 배포, 브랜치 보호 | 실패 테스트를 넣은 PR이 병합 차단(`BLOCKED`)되는 것을 확인 |
 | 서버가 정상인지 확인할 방법이 없었고, 배포는 기존 서버를 바로 교체했다 | `/health`(DB 확인)·`/health/live`·`/health/ready`, Docker 헬스체크, Fly 헬스체크와 Blue/Green 배포 | DB 장애 시 503·`unhealthy`, 복구 시 `healthy` 확인 (Fly 전환은 첫 배포 때 확인) |
 | 오류가 나도 어떤 요청이었는지 찾을 수 없었고, 예외는 `print`로만 남았다 | 요청 ID, 요청마다 JSON 한 줄 로그(라우트·상태·소요시간·사용자), 5xx는 ERROR, `print` 8곳 → `logger` | 요청 ID로 한 요청의 로그를 모음. 엔드포인트별 응답시간 기준선 확보: 조회 API P95 1.6~1.9초, 검색 4.9초, `/users/me` 0.18초 |
+| 조회 API가 요청마다 Supabase 클라이언트를 새로 만들었다 (생성 1회 약 50ms) | 클라이언트를 설정값당 하나만 만들어 공유 | 리포트·채팅 조회 API 5개 P95 30~37% 감소 (예: 월별 리포트 조회 1.84~1.89초 → 1.08~1.26초) |
 
 모든 수치는 로컬 장비에서 같은 조건으로 전후를 잰 값이다. 운영 환경의 성능이 아니다. 측정 조건은 부록 A에 있다.
 
@@ -162,14 +163,37 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
   | `GET /report/monthly-reports`, `/report/weekly-scores`, `/chat/monthly-conversations` | 1.06~1.08초 | 1.65~1.76초 |
   | `GET /users/me` | 0.06초 | 0.18초 |
 
-  - `/users/me`만 빠르다. 느린 엔드포인트는 모두 요청마다 Supabase 클라이언트를 새로 만드는 `ImageUtil`에 의존하고, 이 생성이 따로 재서 1회 50.1ms였다. 유력한 원인이지만 고친 뒤 재측정으로 확정해야 한다.
+  - `/users/me`만 빠르다. 느린 엔드포인트는 모두 요청마다 Supabase 클라이언트를 새로 만드는 `ImageUtil`에 의존하고, 이 생성이 따로 재서 1회 50.1ms였다. 2-8에서 고치고 같은 조건으로 다시 쟀다.
   - 검색은 여기에 약 2.6초가 더 든다. 태그(JSONB) 검색에 인덱스가 없다.
-- **커밋:** 이 보고서와 같은 브랜치의 로그·측정 커밋
+- **커밋:** `87d2189`, `32d7a45`
+
+### 2-8. 조회 API가 요청마다 Supabase 클라이언트를 새로 만들었다
+
+- **증상:** 2-7의 엔드포인트별 측정에서 `/users/me`만 P50 0.07초이고, 리포트·채팅 조회는 모두 1.1초 안팎이었다.
+- **원인:** 느린 엔드포인트는 모두 `ImageUtil`에 의존한다. FastAPI는 의존성 클래스를 요청마다 새로 만들고, `ImageUtil` 생성자가 매번 Supabase `AsyncClient`를 만들었다. 이 생성만 따로 재면 1회 50.1ms다. 동기 생성자라 스레드풀에서 실행되어, 동시 요청이 몰리면 대기 시간이 늘어난다. 이미지가 없는 조회도 이 비용을 냈다.
+- **해결:** 클라이언트를 만드는 함수에 `functools.lru_cache`를 붙여 같은 설정값이면 처음 만든 클라이언트를 돌려준다. 서버 시작 때가 아니라 처음 쓰일 때 만들므로, 키가 잘못된 환경에서도 서버 시작은 이전처럼 막히지 않는다.
+- **고치기 전 실패:** "요청 2번에 클라이언트 생성 1번" 테스트가 `assert 2 == 1`로 실패.
+- **결과:** 같은 조건(부록 A의 2-7 조건)에서 고치기 전·후를 각 2회 쟀다. 범위는 2회 중 최소~최대, 변화는 2회 평균끼리 비교.
+
+  | 엔드포인트 | P95 전 | P95 후 | 변화 |
+  |---|---|---|---|
+  | `GET /report/monthly-reports` | 1.84~1.89초 | 1.08~1.26초 | -37% |
+  | `GET /chat/monthly-conversations` | 1.73~1.85초 | 1.01~1.30초 | -36% |
+  | `GET /report/{report_id}` | 2.00~2.17초 | 1.25~1.50초 | -34% |
+  | `GET /report/weekly-scores` | 1.90~1.98초 | 1.04~1.64초 | -31% |
+  | `GET /report/detail/{conversation_id}` | 1.90~2.06초 | 1.29~1.47초 | -30% |
+  | `POST /report/search` | 4.89~5.44초 | 3.72~4.43초 | -21% |
+  | `GET /users/me` (`ImageUtil`을 쓰지 않음, 대조군) | 0.25~0.26초 | 0.22~0.24초 | -9% (회차 간 변동 범위) |
+
+  - 바꾼 의존성을 쓰는 엔드포인트만 줄었고, 쓰지 않는 `/users/me`는 그대로다.
+  - 회차 간 변동이 크다(예: weekly-scores P95 후 1.04초와 1.64초). 그래서 한 숫자 대신 범위로 적는다.
+  - 고친 뒤에도 P50이 0.7초 안팎으로 `/users/me`(0.07초)보다 10배 느리다. 같은 방식으로 재면 `OpenAIClient()` 생성이 1회 89.5ms라 다음 후보다 (고치기 전 추정).
+- **커밋:** `fee9a0e`
 
 ## 3. 검증 방식
 
 - **고치기 전에 실패하는 테스트를 먼저 썼다.** 버그가 실제로 재현되는 것을 본 뒤 고쳤다. 각 항목의 "고치기 전 실패"가 그 기록이다.
-- **실제 외부 서비스 없이 돌아간다.** LLM, Supabase Storage는 가짜로 바꾸고, 별도 테스트 DB(`memind_test`)를 쓴다. OpenAI 키와 비공개 프롬프트 파일이 없어도 76개가 통과한다.
+- **실제 외부 서비스 없이 돌아간다.** LLM, Supabase Storage는 가짜로 바꾸고, 별도 테스트 DB(`memind_test`)를 쓴다. OpenAI 키와 비공개 프롬프트 파일이 없어도 77개가 통과한다.
 - **커밋할 파일만 꺼낸 깨끗한 복사본과 GitHub Actions에서도 돌렸다.** 로컬에만 있는 파일에 기대는 테스트가 없음을 확인했다.
 - **동시성은 실제로 겹치게 만들었다.** 가짜 LLM 단계에서 두 요청이 서로를 기다리게 해, 둘 다 사전 확인을 통과한 상태를 재현했다.
 - **측정은 같은 조건으로 전후를 쟀다.** 개선이 없는 구간은 개선이 없다고 기록했다(엔진 공유 이후의 조회 성능).
@@ -188,7 +212,7 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
 - **채팅은 여전히 LLM 응답 동안 DB 연결을 쥔다.** 리포트 생성만 고쳤다.
 - **동시 요청이 사전 확인을 함께 통과하면 LLM 비용은 두 번 든다.** 한쪽은 400·409로 끝나지만 LLM은 이미 호출됐다.
 - **SQL 로그(`echo=True`)를 아직 끄지 않았다.** SQL 파라미터(일기 원문 포함)가 SQLAlchemy 자체 핸들러와 JSON 로그로 두 번 남는다. `echo`는 하위 로거 레벨을 직접 INFO로 설정해 로거 레벨 조정으로는 막히지 않는다. 엔진의 `echo` 끄기와 `hide_parameters=True`가 필요하다. 응답시간 측정 중에도 SQL 로그가 39,840줄 남았다.
-- **조회 API가 요청마다 Supabase 클라이언트를 만든다** (1회 50.1ms). 앱 수명 동안 하나를 공유하고 같은 조건으로 재측정해야 한다.
+- **조회 API가 요청마다 OpenAI 클라이언트를 만든다** (`OpenAIClient()` 1회 89.5ms). Supabase 클라이언트(2-8)와 같은 방식으로 공유하고 재측정해야 한다.
 - **검색 API가 가장 느리다** (P95 4.9초). 태그 검색 인덱스와 실행 계획 확인이 필요하다.
 - **숫자가 아닌 `cursor`를 보내면 400이 아니라 500이 난다** (`app/repository/report.py`의 `int()` 변환).
 - **부하 측정에서 검색 요청 13건이 클라이언트 연결 오류로 끝났다.** 서버 로그에는 300건 모두 200으로 남았고 uvicorn이 `h11 LocalProtocolError`를 남겼다. 원인은 확인하지 못했다.
@@ -256,6 +280,8 @@ SUPABASE_DATABASE_HOST=localhost SUPABASE_DATABASE_NAME=memind_load SENTRY_DSN= 
 poetry run python scripts/load_requests.py
 poetry run python scripts/analyze_latency.py server.log --request-id-prefix load-
 ```
+
+Supabase 클라이언트 공유 전후 비교(2-8)도 같은 조건이다. 전은 `9527c6b`, 후는 `fee9a0e`의 코드로 같은 DB에서 각 2회 실행했다. 회차마다 토큰만 새로 받고 데이터는 다시 만들지 않았다.
 
 ### 리포트 생성 트랜잭션 측정 (2-3)
 
@@ -331,3 +357,50 @@ GET /users/me                                    300     64.6    176.4    451.0 
 ```
 
 `ImageUtil()` 생성 시간 (같은 합성 설정, 50회 평균): 50.1 ms
+
+### Supabase 클라이언트 공유 전후 (2-8)
+
+```text
+# 전 1회 (9527c6b)
+endpoint                                       count      p50      p95       p99     mean   5xx%
+POST /report/search                              300   3869.3   4887.9   5662.1    3793.5    0.0
+GET /report/detail/{conversation_id}             300   1275.7   2058.6   2485.6    1340.6    0.0
+GET /report/{report_id}                          300   1273.6   2001.5   2132.8    1354.9    0.0
+GET /report/weekly-scores                        300   1170.8   1901.4   2380.4    1233.7    0.0
+GET /chat/monthly-conversations                  300   1197.8   1852.5   2082.5    1268.6    0.0
+GET /report/monthly-reports                      300   1165.1   1844.9   2036.2    1244.4    0.0
+GET /users/me                                    300     71.9    251.9    416.1     105.6    0.0
+
+# 전 2회
+endpoint                                       count      p50      p95       p99     mean   5xx%
+POST /report/search                              297   4266.4   5443.6   6620.9    4278.9    0.0
+GET /report/{report_id}                          300   1345.1   2165.1   2934.7    1439.5    0.0
+GET /report/weekly-scores                        300   1141.5   1975.0   2225.7    1223.2    0.0
+GET /report/detail/{conversation_id}             300   1209.9   1897.4   2090.4    1285.9    0.0
+GET /report/monthly-reports                      300   1162.3   1889.0   2212.4    1250.9    0.0
+GET /chat/monthly-conversations                  300   1094.0   1729.2   1972.3    1175.7    0.0
+GET /users/me                                    300    105.3    257.4    338.0     117.6    0.0
+
+# 후 1회 (fee9a0e)
+endpoint                                       count      p50      p95       p99     mean   5xx%
+POST /report/search                              300   4090.6   4432.6   5390.0    4090.0    0.0
+GET /report/weekly-scores                        300    763.9   1640.6   2212.1     848.9    0.0
+GET /report/{report_id}                          300    871.2   1502.3   1748.6     932.6    0.0
+GET /report/detail/{conversation_id}             300    864.4   1467.9   1728.3     913.8    0.0
+GET /chat/monthly-conversations                  300    709.3   1295.7   1599.5     761.4    0.0
+GET /report/monthly-reports                      300    755.0   1260.5   1551.9     793.6    0.0
+GET /users/me                                    300     76.8    243.3    376.3     102.7    0.0
+
+# 후 2회
+endpoint                                       count      p50      p95       p99     mean   5xx%
+POST /report/search                              300   3263.1   3720.3   4421.9    3267.1    0.0
+GET /report/detail/{conversation_id}             300    783.8   1288.6   1759.0     831.3    0.0
+GET /report/{report_id}                          300    789.0   1252.1   1493.7     829.3    0.0
+GET /report/monthly-reports                      300    666.7   1082.8   1486.2     702.0    0.0
+GET /report/weekly-scores                        300    685.7   1036.2   1194.7     699.9    0.0
+GET /chat/monthly-conversations                  300    700.7   1010.0   1317.8     719.7    0.0
+GET /users/me                                    300     63.5    218.3    303.7      92.4    0.0
+단위 ms
+```
+
+`OpenAIClient()` 생성 시간 (20회 평균): 89.5 ms. `KeywordExtractor()` 등 추출기 생성은 1ms 안팎

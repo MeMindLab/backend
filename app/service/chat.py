@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 from fastapi import Depends, HTTPException
 from datetime import date, datetime
@@ -8,6 +9,8 @@ from app.service.image import ImageService
 from app.service.llm import OpenAIClient, PromptGenerator, ConversationChain
 from app.schemas.chat import MessageBase
 from app.utils.image import ImageUtil
+
+logger = logging.getLogger(__name__)
 
 
 class EnoughJudge:
@@ -42,9 +45,9 @@ class MessageService:
         try:
             response = await self.conversation_chain.invoke(text)
             return response
-        except Exception as e:
+        except Exception:
             # 오류 처리를 원하는 방식으로 추가합니다.
-            print(f"Error in processing dialogue: {e}")
+            logger.exception("processing dialogue failed")
             return "Error: Failed to process dialogue"
 
     async def get_all_full_messages(self, conversation_id: UUID):

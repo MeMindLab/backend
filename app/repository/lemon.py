@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 from fastapi import Depends
 
@@ -6,6 +7,8 @@ from typing import Optional
 from sqlalchemy import select, delete, update
 from app.models.lemon import Lemon
 from app.core.dependencies import get_db
+
+logger = logging.getLogger(__name__)
 
 
 class LemonRepository:
@@ -40,7 +43,8 @@ class LemonRepository:
             await self.session.refresh(lemon)  # 데이터베이스로부터 객체 새로고침
             return lemon
         except Exception as e:
-            print(f"save lemon Error:{e}")
+            # 다시 던진 예외는 요청 로그가 스택트레이스와 함께 남긴다. 여기서는 위치만 남긴다.
+            logger.warning("lemon save failed: %s", type(e).__name__)
             raise e
         finally:
             await self.session.close()  # 세션 닫
@@ -52,7 +56,7 @@ class LemonRepository:
             await self.session.refresh(lemon)
             return lemon
         except Exception as e:
-            print(f"update lemon Error:{e}")
+            logger.warning("lemon update failed: %s", type(e).__name__)
             await self.session.rollback()  # 롤백
             raise e
         finally:
@@ -70,7 +74,7 @@ class LemonRepository:
                 # 레몬이 존재하는 경우, 삭제합니다.
                 await self.delete_lemon(lemon.id)
         except Exception as e:
-            print(f"delete lemon Error: {e}")
+            logger.warning("lemon delete failed: %s", type(e).__name__)
             await self.session.rollback()
             raise e
         finally:

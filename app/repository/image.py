@@ -1,9 +1,12 @@
+import logging
 from uuid import UUID
 from fastapi import Depends, HTTPException
 from sqlalchemy import select, delete
 
 from app.core.dependencies import get_db
 from app.models.image import Image
+
+logger = logging.getLogger(__name__)
 
 
 class ImageRepository:
@@ -28,7 +31,8 @@ class ImageRepository:
             await self.session.commit()
         except Exception as e:
             await self.session.rollback()
-            print(f"Error during images deletion: {e}")
+            # 다시 던진 예외는 요청 로그가 스택트레이스와 함께 남긴다. 여기서는 위치만 남긴다.
+            logger.warning("image deletion failed: %s", type(e).__name__)
             raise e
 
     async def get_image_by_id(self, image_id: UUID) -> Image:

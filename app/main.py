@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from app.core.modules import init_routers, make_middleware
 from app.core.config import get_config
 from app.core.database import SqlaEngine
+from app.core.logging import setup_logging
 
 # import
 from sentry_sdk import capture_exception
@@ -14,6 +15,7 @@ from app.exceptions.exception import ServiceException
 
 
 def create_app() -> FastAPI:
+    setup_logging()
     config = get_config()
     db = SqlaEngine(config)
 

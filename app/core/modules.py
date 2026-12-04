@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 # import
 from app.models.admin import UserAdmin
 from app.api.routers.api import router
+from app.middleware.request_logging import RequestLoggingMiddleware
 from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 from sentry_sdk.integrations.logging import LoggingIntegration
 
@@ -48,5 +49,7 @@ def make_middleware(config) -> List[Middleware]:
             allow_headers=["*"],
         ),
         Middleware(SentryAsgiMiddleware),
+        # 목록의 뒤쪽일수록 안쪽에서 실행된다. Sentry 안쪽에 두어 요청 ID 태그가 그 요청의 이벤트에 붙는다.
+        Middleware(RequestLoggingMiddleware),
     ]
     return middleware

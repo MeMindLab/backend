@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 from fastapi import APIRouter, Depends
 
@@ -11,6 +12,7 @@ from app.schemas.chat import (
 from app.service import MessageService, ConversationService
 from app.auth.authenticate import get_current_user
 
+logger = logging.getLogger(__name__)
 
 chat_module = APIRouter()
 
@@ -69,7 +71,7 @@ async def get_monthly_conversations(
 
         return result
 
-    except Exception as e:
+    except Exception:
         # Error handling can be added as per your application's needs
-        print(f"Error in fetching monthly conversations: {e}")
+        logger.exception("fetching monthly conversations failed")
         return {"error": "Failed to fetch monthly conversations"}

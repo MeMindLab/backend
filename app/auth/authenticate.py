@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import (
     HTTPAuthorizationCredentials,
     HTTPBearer,
@@ -23,7 +23,9 @@ def authenticate_bearer(
 
 
 # get current users
-def get_current_user(token: Annotated[str, Depends(authenticate_bearer)]) -> int:
+def get_current_user(
+    request: Request, token: Annotated[str, Depends(authenticate_bearer)]
+) -> int:
     if token is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="인증되지 않았습니다"
@@ -43,6 +45,9 @@ def get_current_user(token: Annotated[str, Depends(authenticate_bearer)]) -> int
                 detail="No access token supplied",
             )
 
+        # 요청 로그에 남길 사용자. 이 함수는 스레드풀에서 실행되어 contextvars 값이
+        # 미들웨어로 돌아가지 않으므로, 미들웨어와 공유되는 request.state에 넣는다.
+        request.state.user_id = str(user_id)
         return user_id
 
     except JWTError:

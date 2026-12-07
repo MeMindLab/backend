@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from uuid import UUID
 from fastapi import Depends
@@ -8,6 +9,8 @@ from sqlalchemy.orm import selectinload
 
 from app.models.user import User
 from app.core.dependencies import get_db
+
+logger = logging.getLogger(__name__)
 
 
 class UserRepository:
@@ -65,9 +68,9 @@ class UserRepository:
             await self.session.commit()
             await self.session.refresh(user)
 
-        except Exception as e:
+        except Exception:
             await self.session.rollback()  # Rollback in case of error
-            print(f"Error during deactivation: {e}")
+            logger.exception("user deactivation failed")
 
     async def reactivate_user(self, user: User):
         try:
@@ -75,6 +78,6 @@ class UserRepository:
             self.session.add(user)
             await self.session.commit()
             await self.session.refresh(user)
-        except Exception as e:
+        except Exception:
             await self.session.rollback()
-            print(f"Error during reactivation: {e}")
+            logger.exception("user reactivation failed")

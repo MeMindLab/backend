@@ -300,3 +300,8 @@ app/prompt/
 # 개인 작업 계획 문서 (git 미추적)
 docs/
 .gstack/
+
+# Agent
+.agent/**/*.local.md
+.agent/private/**
+.agent/logs/**

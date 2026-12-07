@@ -3,8 +3,8 @@
 AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, SQLAlchemy async, PostgreSQL, LangChain/OpenAI)를 리팩토링한 기록이다. 운영 중인 코드에서 보안·데이터 정합성·DB 자원 문제를 찾아 테스트로 재현하고 고쳤다.
 
 - 기간: 2026-12-02 ~ 12-04
-- 브랜치: `refactor/phase1`(`dev`·`main` 병합, 운영 배포는 아직), 로그 정비는 `refactor/logging`
-- 테스트: 0개 → 77개
+- 브랜치: `refactor/phase1`·`refactor/logging`·`refactor/supabase-client`(`dev`·`main` 병합, 운영 배포는 아직), 검색 개선은 `refactor/search-query`
+- 테스트: 0개 → 79개
 
 ## 1. 요약
 
@@ -18,6 +18,7 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
 | 서버가 정상인지 확인할 방법이 없었고, 배포는 기존 서버를 바로 교체했다 | `/health`(DB 확인)·`/health/live`·`/health/ready`, Docker 헬스체크, Fly 헬스체크와 Blue/Green 배포 | DB 장애 시 503·`unhealthy`, 복구 시 `healthy` 확인 (Fly 전환은 첫 배포 때 확인) |
 | 오류가 나도 어떤 요청이었는지 찾을 수 없었고, 예외는 `print`로만 남았다 | 요청 ID, 요청마다 JSON 한 줄 로그(라우트·상태·소요시간·사용자), 5xx는 ERROR, `print` 8곳 → `logger` | 요청 ID로 한 요청의 로그를 모음. 엔드포인트별 응답시간 기준선 확보: 조회 API P95 1.6~1.9초, 검색 4.9초, `/users/me` 0.18초 |
 | 조회 API가 요청마다 Supabase 클라이언트를 새로 만들었다 (생성 1회 약 50ms) | 클라이언트를 설정값당 하나만 만들어 공유 | 리포트·채팅 조회 API 5개 P95 30~37% 감소 (예: 월별 리포트 조회 1.84~1.89초 → 1.08~1.26초) |
+| 검색 API가 모든 사용자의 태그 7,692행을 파이썬 객체로 가져온 뒤 ID 7,694개짜리 `IN`으로 다시 조회했다 | 실행계획·프로파일로 병목이 DB 밖(객체 생성)임을 확인하고, 태그 조건을 서브쿼리로 DB 안에서 처리 | 검색 P95 3.77~4.08초 → 1.07~1.11초(-72%), 요청 1건 237~305ms → 28~46ms. 인덱스는 근거 부족으로 넣지 않음 |
 
 모든 수치는 로컬 장비에서 같은 조건으로 전후를 잰 값이다. 운영 환경의 성능이 아니다. 측정 조건은 부록 A에 있다.
 
@@ -190,10 +191,40 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
   - 고친 뒤에도 P50이 0.7초 안팎으로 `/users/me`(0.07초)보다 10배 느리다. 같은 방식으로 재면 `OpenAIClient()` 생성이 1회 89.5ms라 다음 후보다 (고치기 전 추정).
 - **커밋:** `fee9a0e`
 
+### 2-9. 검색 API가 다른 사용자의 태그까지 전부 가져왔다
+
+- **증상:** 엔드포인트별 측정에서 검색만 P95 3.8~4.1초로, 다른 조회 API(1.0~1.3초)보다 3배 이상 느렸다.
+- **측정으로 원인 찾기:** 원투코딩 P1-D7 순서대로 `ANALYZE` 후 `EXPLAIN (ANALYZE, BUFFERS)`를 먼저 봤다(합성 데이터, 대상 사용자 리포트 365개, 키워드 `산책`).
+
+  | 구간 | 시간 |
+  |---|---|
+  | SQL 1: 모든 사용자의 Tags에서 키워드 검색 (Seq Scan, 7,692행 반환) | DB 실행 10.8ms |
+  | SQL 2: 리포트 조회 (`IN`에 요약 ID 7,692개 + 사용자·limit = 파라미터 7,694개) | DB 실행 9.7ms |
+  | SQL 3·4: 요약·태그 함께 불러오기 | 3.7ms |
+  | 메서드 전체 (요청 1건) | 237~305ms |
+
+  DB 실행은 약 25ms뿐이었다. `cProfile`로 보면 나머지는 Tags 7,692행을 ORM 객체로 만드는 시간(약 160ms)과 행 전송·거대한 파라미터 왕복이었다. 이 작업은 이벤트 루프에서 CPU를 쓰므로 동시 10요청이면 차례로 밀려 P95가 4초까지 커진다.
+- **원인:** 태그 조회에 사용자 조건이 없었다. 키워드에 맞는 **모든 사용자**의 태그를 파이썬으로 가져와 ID를 모은 뒤, 마지막 리포트 쿼리에서야 소유자로 걸렀다.
+- **해결:** 태그 조건을 서브쿼리(`Report.report_summary_id IN (SELECT report_summary_id FROM tags WHERE ...)`)로 바꿔 DB 안에서 처리한다. 소유자 조건(`owned_by`)과 함께 한 쿼리로 실행되어 PostgreSQL이 Hash Semi Join으로 푼다. 결과와 정렬은 그대로다.
+- **인덱스는 넣지 않았다:** 고친 뒤 남은 DB 시간은 약 19ms다. `tags`에 GIN 인덱스(`jsonb_path_ops`)를 트랜잭션 안에서 만들어 보고 롤백했는데, tags 스캔이 9.3ms → 4.1ms로 효과가 작았다. 합성 데이터는 키워드가 8개뿐이라 한 키워드가 전체의 25%에 걸려 인덱스의 이점이 작다. 실제 데이터의 키워드 분포를 본 뒤 다시 판단한다.
+- **고치기 전 실패:** "다른 사용자 리포트 30개가 있어도 검색 쿼리 크기가 커지지 않는다" 테스트가 SQL별 파라미터 수 `[1, 33, 1, 1]`로 실패(33 = 요약 ID 31개 + 사용자 + limit). 키워드 여러 개·최신순 결과 테스트는 고치기 전후 모두 통과(회귀 방지).
+- **결과:** 부록 A의 2-7 조건에서 고치기 전·후를 각 2회 쟀다. 변화는 2회 평균끼리 비교.
+
+  | 엔드포인트 | P95 전 | P95 후 | 변화 |
+  |---|---|---|---|
+  | `POST /report/search` | 3.77~4.08초 | 1.07~1.11초 | -72% |
+  | `POST /report/search` P50 | 3.29~3.30초 | 0.73~0.76초 | -77% |
+  | 다른 조회 API 5개 (대조군) | 0.93~1.25초 | 0.92~1.33초 | 회차 간 변동 범위 |
+
+  - 바꾼 검색만 줄었고, 나머지는 그대로다.
+  - 검색도 이제 다른 조회 API와 같은 수준(P50 0.7초대)이다. 남은 공통 비용은 2-8의 다음 후보(`OpenAIClient()` 생성)와 T13(인덱스)에서 본다.
+  - 2-8 측정 때 보였던 검색 요청의 클라이언트 연결 오류(`h11 LocalProtocolError`)는 이번 4회에서 0건이었다.
+- **커밋:** `eaaa810`
+
 ## 3. 검증 방식
 
 - **고치기 전에 실패하는 테스트를 먼저 썼다.** 버그가 실제로 재현되는 것을 본 뒤 고쳤다. 각 항목의 "고치기 전 실패"가 그 기록이다.
-- **실제 외부 서비스 없이 돌아간다.** LLM, Supabase Storage는 가짜로 바꾸고, 별도 테스트 DB(`memind_test`)를 쓴다. OpenAI 키와 비공개 프롬프트 파일이 없어도 77개가 통과한다.
+- **실제 외부 서비스 없이 돌아간다.** LLM, Supabase Storage는 가짜로 바꾸고, 별도 테스트 DB(`memind_test`)를 쓴다. OpenAI 키와 비공개 프롬프트 파일이 없어도 79개가 통과한다.
 - **커밋할 파일만 꺼낸 깨끗한 복사본과 GitHub Actions에서도 돌렸다.** 로컬에만 있는 파일에 기대는 테스트가 없음을 확인했다.
 - **동시성은 실제로 겹치게 만들었다.** 가짜 LLM 단계에서 두 요청이 서로를 기다리게 해, 둘 다 사전 확인을 통과한 상태를 재현했다.
 - **측정은 같은 조건으로 전후를 쟀다.** 개선이 없는 구간은 개선이 없다고 기록했다(엔진 공유 이후의 조회 성능).
@@ -213,9 +244,9 @@ AI 친구와 대화하며 쓰는 감정일기 앱 MeMind의 API 서버(FastAPI, 
 - **동시 요청이 사전 확인을 함께 통과하면 LLM 비용은 두 번 든다.** 한쪽은 400·409로 끝나지만 LLM은 이미 호출됐다.
 - **SQL 로그(`echo=True`)를 아직 끄지 않았다.** SQL 파라미터(일기 원문 포함)가 SQLAlchemy 자체 핸들러와 JSON 로그로 두 번 남는다. `echo`는 하위 로거 레벨을 직접 INFO로 설정해 로거 레벨 조정으로는 막히지 않는다. 엔진의 `echo` 끄기와 `hide_parameters=True`가 필요하다. 응답시간 측정 중에도 SQL 로그가 39,840줄 남았다.
 - **조회 API가 요청마다 OpenAI 클라이언트를 만든다** (`OpenAIClient()` 1회 89.5ms). Supabase 클라이언트(2-8)와 같은 방식으로 공유하고 재측정해야 한다.
-- **검색 API가 가장 느리다** (P95 4.9초). 태그 검색 인덱스와 실행 계획 확인이 필요하다.
+- **검색의 태그 조건에 인덱스가 없다.** 합성 데이터에서는 효과가 작아 넣지 않았다(2-9). 실제 키워드 분포에서 선택도가 높다면 GIN 인덱스를 다시 검토한다.
 - **숫자가 아닌 `cursor`를 보내면 400이 아니라 500이 난다** (`app/repository/report.py`의 `int()` 변환).
-- **부하 측정에서 검색 요청 13건이 클라이언트 연결 오류로 끝났다.** 서버 로그에는 300건 모두 200으로 남았고 uvicorn이 `h11 LocalProtocolError`를 남겼다. 원인은 확인하지 못했다.
+- **부하 측정에서 검색 요청 13건이 클라이언트 연결 오류로 끝났다(2-8).** 서버 로그에는 300건 모두 200으로 남았고 uvicorn이 `h11 LocalProtocolError`를 남겼다. 검색을 고친 뒤 측정 4회(고치기 전 코드 2회 포함)에서는 재현되지 않았고, 원인은 확인하지 못했다.
 
 ---
 
@@ -404,3 +435,65 @@ GET /users/me                                    300     63.5    218.3    303.7 
 ```
 
 `OpenAIClient()` 생성 시간 (20회 평균): 89.5 ms. `KeywordExtractor()` 등 추출기 생성은 1ms 안팎
+
+### 검색 쿼리 개선 전후 (2-9)
+
+```text
+# 전 1회 (5980d98)
+endpoint                                       count      p50      p95       p99     mean   5xx%
+POST /report/search                              300   3292.8   4075.7   4596.5    3300.8    0.0
+GET /report/{report_id}                          300    803.8   1254.4   1353.7     851.2    0.0
+GET /report/detail/{conversation_id}             300    793.4   1243.1   1579.7     833.2    0.0
+GET /report/monthly-reports                      300    718.4   1032.2   1140.7     716.1    0.0
+GET /report/weekly-scores                        300    720.4   1018.6   1097.0     730.3    0.0
+GET /chat/monthly-conversations                  300    727.2    961.1   1085.3     740.4    0.0
+GET /users/me                                    300     58.9    163.5    325.7      75.1    0.0
+
+# 전 2회
+endpoint                                       count      p50      p95       p99     mean   5xx%
+POST /report/search                              300   3301.9   3766.6   4202.7    3302.3    0.0
+GET /report/detail/{conversation_id}             300    782.5   1130.7   1293.4     801.5    0.0
+GET /report/{report_id}                          300    785.5   1085.8   1306.2     801.8    0.0
+GET /report/monthly-reports                      300    693.2   1032.5   1126.5     702.5    0.0
+GET /chat/monthly-conversations                  300    706.8    951.0   1101.7     710.1    0.0
+GET /report/weekly-scores                        300    707.6    930.1   1045.1     700.2    0.0
+GET /users/me                                    300     55.5    165.5    295.4      70.8    0.0
+
+# 후 1회 (5980d98 + 검색 쿼리 변경)
+endpoint                                       count      p50      p95       p99     mean   5xx%
+GET /report/detail/{conversation_id}             300    768.3   1328.2   1456.0     812.3    0.0
+GET /report/{report_id}                          300    785.9   1163.3   1276.4     810.5    0.0
+POST /report/search                              300    730.1   1074.5   1212.8     752.0    0.0
+GET /report/monthly-reports                      300    703.3   1060.8   1212.4     719.2    0.0
+GET /report/weekly-scores                        300    686.7   1003.6   1108.5     699.6    0.0
+GET /chat/monthly-conversations                  300    695.5    970.9   1093.4     701.7    0.0
+GET /users/me                                    300     57.0    165.3    266.2      71.3    0.0
+
+# 후 2회
+endpoint                                       count      p50      p95       p99     mean   5xx%
+GET /report/{report_id}                          300    793.6   1282.5   1454.1     854.5    0.0
+GET /report/detail/{conversation_id}             300    803.4   1217.1   1455.6     827.7    0.0
+POST /report/search                              300    755.9   1106.5   1243.7     765.8    0.0
+GET /report/monthly-reports                      300    724.2   1022.6   1106.1     738.5    0.0
+GET /report/weekly-scores                        300    701.6    984.3   1113.1     714.2    0.0
+GET /chat/monthly-conversations                  300    704.6    918.8   1142.5     713.0    0.0
+GET /users/me                                    300     52.7    154.6    277.2      63.5    0.0
+단위 ms
+```
+
+요청 1건 검색 메서드 시간 (준비 1회 후 5회, ms): 전 237·305·297·244·281 (DB 왕복 73~118) → 후 29·30·29·28·46 (DB 왕복 25~41)
+
+실행계획 (대상 사용자, 키워드 `산책`, 고친 뒤 쿼리를 같은 모양의 SQL로 재현):
+
+```text
+# 인덱스 없음
+->  Hash Semi Join  (actual time=11.978..48.879 rows=85)
+      ->  Seq Scan on tags  (actual time=0.007..9.298 rows=7692)
+Execution Time: 49.008 ms   (첫 실행, 캐시 영향. 같은 쿼리 ORM 실행 기준 19.2 ms)
+
+# GIN (tags jsonb_path_ops) 추가 후, 롤백함
+->  Hash Semi Join  (actual time=5.464..8.513 rows=85)
+      ->  Bitmap Heap Scan on tags  (actual time=0.640..4.137 rows=7692)
+            ->  Bitmap Index Scan on tmp_tags_gin  (rows=7692)
+Execution Time: 8.575 ms
+```

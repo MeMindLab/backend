@@ -149,15 +149,9 @@ class ReportRepository:
             *[Tags.tags.contains([keyword]) for keyword in keyword_list]
         )
 
-        # 키워드를 포함하는 Tags 레코드를 찾기
-        tags_query = select(Tags).where(keyword_filter)
-        tags_result = await self.session.execute(tags_query)
-        tags = tags_result.scalars().all()
-
-        # 찾은 Tags에서 관련 ReportSummary ID를 추출
-        report_summary_ids = {tag.report_summary_id for tag in tags}
-
-        # ReportSummary IDs를 사용하여 Report 찾기
+        # 키워드가 든 Tags는 서브쿼리로 DB 안에서 거른다.
+        # 파이썬으로 가져오면 다른 사용자의 태그까지 전부 객체로 만들고 거대한 IN을 다시 보낸다.
+        matched_summary_ids = select(Tags.report_summary_id).where(keyword_filter)
 
         query = (
             select(Report)
@@ -165,13 +159,12 @@ class ReportRepository:
             .outerjoin(
                 DrawingDiary, Report.drawing_diary_id == DrawingDiary.drawing_diary_id
             )
-            .where(Report.report_summary_id.in_(report_summary_ids))
+            .where(Report.report_summary_id.in_(matched_summary_ids))
             .options(
                 joinedload(Report.drawing_diary),
                 selectinload(Report.report_summary).selectinload(ReportSummary.tags),
             )
         )
-        # 태그 조회는 전체 사용자 대상이므로, 최종 Report 쿼리에서 소유자를 걸러낸다.
         query = owned_by(query, user_id)
 
         if cursor is not None:

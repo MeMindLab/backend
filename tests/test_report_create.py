@@ -1,4 +1,5 @@
 import asyncio
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy import func, select, text
@@ -99,7 +100,9 @@ async def test_last_lemon_is_used_once_by_concurrent_requests(
 ):
     user, conversation1, headers = user_a
     async with session_factory() as session:
-        conversation2 = Conversation(user_id=user.id)
+        conversation2 = Conversation(
+            user_id=user.id, date=date.today() - timedelta(days=1)
+        )
         session.add(conversation2)
         await session.flush()
         session.add(

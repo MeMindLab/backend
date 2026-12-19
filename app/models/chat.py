@@ -1,7 +1,17 @@
 # 대화 관리 모델
 import uuid
 from datetime import datetime, date
-from sqlalchemy import Text, Integer, Boolean, Uuid, DateTime, Date, ForeignKey, String
+from sqlalchemy import (
+    Text,
+    Integer,
+    Boolean,
+    Uuid,
+    DateTime,
+    Date,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 from app.models.common import TimestampMixin
@@ -51,11 +61,14 @@ class Message(Base, TimestampMixin):
 
 class Conversation(Base, TimestampMixin):
     __tablename__ = "conversations"
+    __table_args__ = (
+        UniqueConstraint("user_id", "date", name="uq_conversation_user_date"),
+    )
     id = mapped_column(Uuid, primary_key=True, index=True, default=uuid.uuid4)
 
     user_id = mapped_column(Uuid, ForeignKey("users.id"), nullable=False)
     images = relationship("Image", back_populates="conversation")
-    date = mapped_column(Date, nullable=False, default=date.today())
+    date = mapped_column(Date, nullable=False, default=date.today)
 
     # 외래 키 설정
     user: Mapped["User"] = relationship("User", backref="conversation_user")

@@ -2,6 +2,7 @@ import logging
 from uuid import UUID
 from fastapi import Depends, HTTPException
 from datetime import date, datetime
+from sqlalchemy.exc import IntegrityError
 
 from app.core.dependencies import get_db
 from app.repository.chat import ConversationRepository, MessageRepository
@@ -193,9 +194,18 @@ class ConversationService:
         else:
             # conversation이 존재하지 않는 경우, 새로 conversation 생성
 
-            new_conversation = await self.conversation_repository.create_conversation(
-                user_id, diary_date
-            )
+            try:
+                new_conversation = (
+                    await self.conversation_repository.create_conversation(
+                        user_id, diary_date
+                    )
+                )
+            except IntegrityError as exc:
+                await self.session.rollback()
+                constraint = getattr(exc.orig.__cause__, "constraint_name", None)
+                if constraint != "uq_conversation_user_date":
+                    raise
+                return await self.start_conversation(diary_date, user_id)
 
             initial_message = "안녕 난 구르미야 :) 오늘 하루 있었던 일이나 기분을 말해줘. 나 구르미가 모두 다 들어줄게!"
 

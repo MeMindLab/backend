@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -28,7 +29,9 @@ async def lemon_count(session_factory, user) -> int:
 async def add_conversation(session_factory, user) -> Conversation:
     """같은 사용자의 두 번째 대화를 만든다."""
     async with session_factory() as session:
-        conversation = Conversation(user_id=user.id)
+        conversation = Conversation(
+            user_id=user.id, date=date.today() - timedelta(days=1)
+        )
         session.add(conversation)
         await session.flush()
         session.add(

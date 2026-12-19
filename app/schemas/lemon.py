@@ -1,9 +1,9 @@
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class LemonBase(BaseModel):
-    lemon_count: int
+    lemon_count: int = Field(ge=0)
 
     model_config = ConfigDict(from_attributes=True)
 

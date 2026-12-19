@@ -1,6 +1,6 @@
 # app/models/lemon.py
 import uuid
-from sqlalchemy import Integer, ForeignKey, Uuid
+from sqlalchemy import CheckConstraint, Integer, ForeignKey, Uuid
 from sqlalchemy.orm import relationship, mapped_column, Mapped
 from app.core.database import Base
 from app.models.common import TimestampMixin
@@ -10,6 +10,9 @@ from app.models.user import User
 
 class Lemon(Base, TimestampMixin):
     __tablename__ = "lemons"
+    __table_args__ = (
+        CheckConstraint("lemon_count >= 0", name="ck_lemon_count_non_negative"),
+    )
 
     id = mapped_column(Uuid, primary_key=True, index=True, default=uuid.uuid4)
     lemon_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

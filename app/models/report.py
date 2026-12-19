@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Text,
     UniqueConstraint,
+    CheckConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -41,6 +42,22 @@ class DrawingDiary(Base, TimestampMixin):
 
 class Emotion(Base, TimestampMixin):
     __tablename__ = "emotion"
+    __table_args__ = (
+        CheckConstraint(
+            "comfortable_score >= 0", name="ck_emotion_comfortable_score_non_negative"
+        ),
+        CheckConstraint("happy_score >= 0", name="ck_emotion_happy_score_non_negative"),
+        CheckConstraint("sad_score >= 0", name="ck_emotion_sad_score_non_negative"),
+        CheckConstraint(
+            "joyful_score >= 0", name="ck_emotion_joyful_score_non_negative"
+        ),
+        CheckConstraint(
+            "annoyed_score >= 0", name="ck_emotion_annoyed_score_non_negative"
+        ),
+        CheckConstraint(
+            "lethargic_score >= 0", name="ck_emotion_lethargic_score_non_negative"
+        ),
+    )
     id = mapped_column(Uuid, primary_key=True, index=True, default=uuid.uuid4)
 
     total_score: Mapped[int] = mapped_column(Integer, nullable=False)
